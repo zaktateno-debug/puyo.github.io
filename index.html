@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Neon Puyo 5-Colors</title>
+    <style>
+        :root {
+            --bg-color: #0d1117;
+            --panel-color: #161b22;
+            --border-color: #30363d;
+            --text-color: #c9d1d9;
+        }
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            overflow: hidden;
+        }
+        h1 {
+            margin: 10px 0;
+            font-weight: 300;
+            letter-spacing: 5px;
+            text-shadow: 0 0 10px rgba(255,255,255,0.3);
+        }
+        #game-layout {
+            display: flex;
+            gap: 20px;
+            align-items: flex-start;
+        }
+        #canvas-container {
+            position: relative;
+            padding: 10px;
+            background: var(--panel-color);
+            border: 3px solid var(--border-color);
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+        canvas {
+            display: block;
+            background-color: #000;
+            border-radius: 4px;
+        }
+        .side-panel {
+            width: 150px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .info-box {
+            background: var(--panel-color);
+            border: 1px solid var(--border-color);
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .label { font-size: 12px; color: #8b949e; margin-bottom: 5px; }
+        .value { font-size: 24px; font-weight: bold; color: #fff; }
+        .controls {
+            font-size: 11px;
+            line-height: 1.6;
+            color: #8b949e;
+            border-top: 1px solid var(--border-color);
+            padding-top: 10px;
+        }
+        .key {
+            display: inline-block;
+            padding: 2px 6px;
+            background: #30363d;
+            border-radius: 4px;
+            color: #fff;
+            margin: 0 2px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>NEON PUYO</h1>
+
+    <div id="game-layout">
+        <div id="canvas-container">
+            <canvas id="gameCanvas" width="300" height="600"></canvas>
+        </div>
+
+        <div class="side-panel">
+            <div class="info-box">
+                <div class="label">SCORE</div>
+                <div id="score" class="value">0</div>
+            </div>
+            
+            <div class="info-box">
+                <div class="label">CONTROLS</div>
+                <div class="controls">
+                    <span class="key">A</span> <span class="key">D</span> : 左右移動<br>
+                    <span class="key">S</span> : 高速落下<br>
+                    <span class="key">W</span> : 右回転
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+/**
+ * 定数と設定
+ */
+const COLS = 6;
+const ROWS = 12;
+const SIZE = 50;
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreDisp = document.getElementById('score');
+
+// 指定された5色 + 背景用0
+const PUYO_COLORS = {
+    1: { name: 'red',    main: '#ff4d4d', light: '#ff8080', shadow: '#cc0000' }, // 赤
+    2: { name: 'blue',   main: '#3399ff', light: '#66b2ff', shadow: '#0066cc' }, // 青
+    3: { name: 'yellow', main: '#ffda44', light: '#ffe57e', shadow: '#ccaa00' }, // 黄
+    4: { name: 'green',  main: '#44ff44', light: '#88ff88', shadow: '#00cc00' }, // 緑
+    5: { name: 'purple', main: '#b366ff', light: '#d9b3ff', shadow: '#7700ee' }  // 紫
+};
+
+let board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+let score = 0;
+let activePair = null;
+let isProcessing = false;
+
+/**
+ * ぷよペアの生成（5色からランダムに2色選択）
+ */
+function createPuyoPair() {
+    const color1 = Math.floor(Math.random() * 5) + 1;
+    const color2 = Math.floor(Math.random() * 5) + 1;
+    return {
+        x: 2,
+        y: 0,
+        c1: color1, // 軸
+        c2: color2, // 子
+        rot: 0 // 0:上, 1:右, 2:下, 3:左
+    };
+}
+
+/**
+ * 描画処理
+ */
+function drawPuyo(x, y, colorId, isGhost = false) {
+    if (colorId === 0) return;
+    const info = PUYO_COLORS[colorId];
+    const px = x * SIZE + SIZE / 2;
+    const py = y * SIZE + SIZE / 2;
+    const r = SIZE / 2 - 4;
+
+    ctx.save();
+    if (isGhost) ctx.globalAlpha = 0.3;
+
+    // 外光（ネオンエフェクト）
+    ctx.shadowBlur = 15;
+    ctx.shadowColor = info.main;
+
+    // 本体グラデーション
+    const grad = ctx.createRadialGradient(px - 5, py - 5, 2, px, py, r);
+    grad.addColorStop(0, info.light);
+    grad.addColorStop(1, info.main);
+    
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 飾り（目などのニュアンス）
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.arc(px - 6, py - 6, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // グリッド線
+    ctx.strokeStyle = '#161b22';
+    for(let i=0; i<=COLS; i++) {
+        ctx.beginPath(); ctx.moveTo(i*SIZE, 0); ctx.lineTo(i*SIZE, canvas.height); ctx.stroke();
+    }
+    for(let i=0; i<=ROWS; i++) {
+        ctx.beginPath(); ctx.moveTo(0, i*SIZE); ctx.lineTo(canvas.width, i*SIZE); ctx.stroke();
+    }
+
+    // ボードのぷよ
+    for(let y=0; y<ROWS; y++) {
+        for(let x=0; x<COLS; x++) {
+            drawPuyo(x, y, board[y][x]);
+        }
+    }
+
+    // 操作中のペア
+    if (activePair) {
+        const p1 = { x: activePair.x, y: activePair.y };
+        const p2 = getChildPos(activePair);
+        drawPuyo(p1.x, p1.y, activePair.c1);
+        drawPuyo(p2.x, p2.y, activePair.c2);
+    }
+}
+
+function getChildPos(p) {
+    const offset = [[0,-1], [1,0], [0,1], [-1,0]][p.rot];
+    return { x: p.x + offset[0], y: p.y + offset[1] };
+}
+
+/**
+ * ロジック処理
+ */
+function canMove(x, y, rot) {
+    const p1 = { x, y };
+    const p2 = getChildPos({ x, y, rot });
+    return [p1, p2].every(p => 
+        p.x >= 0 && p.x < COLS && p.y >= 0 && p.y < ROWS && board[p.y][p.x] === 0
+    );
+}
+
+// 自由落下と消去の連鎖
+async function settle() {
+    isProcessing = true;
+    
+    // 1. ボードに固定
+    const p2 = getChildPos(activePair);
+    if(activePair.y >= 0) board[activePair.y][activePair.x] = activePair.c1;
+    if(p2.y >= 0) board[p2.y][p2.x] = activePair.c2;
+    activePair = null;
+
+    let chain = 0;
+    while (true) {
+        // 2. 落下
+        let dropped = false;
+        do {
+            dropped = false;
+            for (let y = ROWS - 2; y >= 0; y--) {
+                for (let x = 0; x < COLS; x++) {
+                    if (board[y][x] !== 0 && board[y+1][x] === 0) {
+                        board[y+1][x] = board[y][x];
+                        board[y][x] = 0;
+                        dropped = true;
+                    }
+                }
+            }
+            if(dropped) { render(); await wait(100); }
+        } while (dropped);
+
+        // 3. 消去判定
+        const matches = findMatches();
+        if (matches.length > 0) {
+            chain++;
+            matches.forEach(p => board[p.y][p.x] = 0);
+            score += matches.length * 10 * chain;
+            scoreDisp.innerText = score;
+            render();
+            await wait(400);
+        } else {
+            break;
+        }
+    }
+
+    // 次のぷよ
+    activePair = createPuyoPair();
+    if (!canMove(activePair.x, activePair.y, activePair.rot)) {
+        alert("GAME OVER! SCORE: " + score);
+        board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+        score = 0;
+        scoreDisp.innerText = 0;
+    }
+    isProcessing = false;
+}
+
+function findMatches() {
+    const matched = [];
+    const visited = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+
+    for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+            if (board[y][x] !== 0 && !visited[y][x]) {
+                const color = board[y][x];
+                const group = [];
+                const stack = [{x, y}];
+                while(stack.length) {
+                    const curr = stack.pop();
+                    if (curr.x<0 || curr.x>=COLS || curr.y<0 || curr.y>=ROWS) continue;
+                    if (visited[curr.y][curr.x] || board[curr.y][curr.x] !== color) continue;
+                    visited[curr.y][curr.x] = true;
+                    group.push(curr);
+                    stack.push({x:curr.x+1, y:curr.y}, {x:curr.x-1, y:curr.y}, {x:curr.x, y:curr.y+1}, {x:curr.x, y:curr.y-1});
+                }
+                if (group.length >= 4) matched.push(...group);
+            }
+        }
+    }
+    return matched;
+}
+
+function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+/**
+ * 入力イベント
+ */
+window.addEventListener('keydown', e => {
+    if (isProcessing || !activePair) return;
+    const key = e.key.toLowerCase();
+    
+    if (key === 'a') {
+        if (canMove(activePair.x - 1, activePair.y, activePair.rot)) activePair.x--;
+    } else if (key === 'd') {
+        if (canMove(activePair.x + 1, activePair.y, activePair.rot)) activePair.x++;
+    } else if (key === 's') {
+        if (canMove(activePair.x, activePair.y + 1, activePair.rot)) activePair.y++;
+    } else if (key === 'w') {
+        const nextRot = (activePair.rot + 1) % 4;
+        if (canMove(activePair.x, activePair.y, nextRot)) activePair.rot = nextRot;
+    }
+    render();
+});
+
+/**
+ * メインループ
+ */
+let lastDrop = 0;
+function gameLoop(time = 0) {
+    if (!isProcessing && time - lastDrop > 800) {
+        if (canMove(activePair.x, activePair.y + 1, activePair.rot)) {
+            activePair.y++;
+        } else {
+            settle();
+        }
+        lastDrop = time;
+    }
+    render();
+    requestAnimationFrame(gameLoop);
+}
+
+// 開始
+activePair = createPuyoPair();
+gameLoop();
+
+</script>
+</body>
+</html>
